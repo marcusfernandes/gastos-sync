@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { TRANSACAO_COLUNAS, uniqueByKey } from './index.js';
 
 const COLUNAS = [...TRANSACAO_COLUNAS, 'parcela_atual', 'parcelas_total'];
+const PAGINA = 1000;
 
 export function createSupabaseStorage(client) {
   const db =
@@ -29,12 +30,19 @@ export function createSupabaseStorage(client) {
       };
     },
 
+    // O Supabase devolve no máximo 1000 linhas por consulta (ou o "Max rows" do projeto): busca por páginas
+    // até vir uma página vazia, para não perder os lançamentos mais recentes.
     async listTransacoes({ desde } = {}) {
-      let q = db.from('transacoes').select('*').order('data');
-      if (desde) q = q.or(`data.gte.${desde},vencimento.gte.${desde}`);
-      const { data, error } = await q;
-      if (error) throw new Error(`Supabase: ${error.message}`);
-      return data.map((t) => ({ ...t, valor: Number(t.valor) }));
+      const out = [];
+      for (;;) {
+        let q = db.from('transacoes').select('*').order('data').order('id').range(out.length, out.length + PAGINA - 1);
+        if (desde) q = q.or(`data.gte.${desde},vencimento.gte.${desde}`);
+        const { data, error } = await q;
+        if (error) throw new Error(`Supabase: ${error.message}`);
+        if (!data?.length) break;
+        out.push(...data);
+      }
+      return out.map((t) => ({ ...t, valor: Number(t.valor) }));
     },
 
     async deleteTransacao(id) {

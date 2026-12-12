@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { dedupeKey, normalizarTexto, normalizeTransacao } from '../parser/normalize.js';
+import { normalizarTexto, normalizeTransacao } from '../parser/normalize.js';
 
 const dia = (d) => (d ? String(d).slice(0, 10) : null);
 const chave = (s) => createHash('sha256').update(`pluggy|${s}`).digest('hex');
@@ -48,7 +48,9 @@ export function nomeConta(conta, banco, { variosCartoes = false, outroTitular = 
   if (conta.type === 'CREDIT') {
     const produto = PRODUTOS.find(([b, re]) => b === banco && re.test(`${conta.name} ${conta.marketingName || ''}`));
     if (produto) return `${banco} ${produto[2]}`;
-    return variosCartoes && conta.number ? `${banco} final ${String(conta.number).slice(-4)}` : banco;
+    const base = variosCartoes && conta.number ? `${banco} final ${String(conta.number).slice(-4)}` : banco;
+    // Cartão do outro titular no mesmo banco: sem o nome dele, os dois cartões virariam um só.
+    return outroTitular && conta.owner ? `${base} de ${primeiroNome(conta.owner)}` : base;
   }
   const nome = `${banco} ${conta.subtype === 'SAVINGS_ACCOUNT' ? 'poupança' : 'conta'}`;
   return outroTitular && conta.owner ? `${nome} ${primeiroNome(conta.owner)}` : nome;
@@ -163,7 +165,8 @@ export function mapFatura(f, nome) {
     origem_email_id: `pluggy:${f.id}`,
     origem_assunto: 'Open Finance',
   };
-  t.dedupe_key = dedupeKey(t);
+  // Pelo id da fatura na Pluggy: o total pode mudar e o cartão pode ser renomeado sem virar outra fatura.
+  t.dedupe_key = chave(`fatura|${f.id}`);
   return t;
 }
 
