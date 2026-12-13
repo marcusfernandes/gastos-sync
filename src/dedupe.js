@@ -1,9 +1,9 @@
-import { cartaoDe } from './parser/normalize.js';
+import { bancoDe } from './parser/normalize.js';
 
 // A mesma movimentação pode chegar por e-mail/fatura e pelo Open Finance, com nomes diferentes.
 // Considera repetida quando é do mesmo banco, mesmo valor e data próxima (ou mesma fatura).
 const DIAS = 5;
-const banco = (t) => cartaoDe(t);
+const banco = (t) => bancoDe(t);
 const ehPluggy = (t) => String(t.origem_email_id || '').startsWith('pluggy:');
 const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
 const MOVIMENTO = new Set(['compra', 'debito', 'pix_enviado', 'pix_recebido']);

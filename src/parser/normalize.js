@@ -19,16 +19,27 @@ export function parseData(raw, fallback) {
   return fallback ? fallback.slice(0, 10) : null;
 }
 
-// Identifica o cartão pelo banco (1ª palavra); onde a casa tem mais de um cartão no mesmo banco,
-// pelo produto. Assim "Infinit" (planilha), "Bradesco Visa Infinite" (e-mail/Open Finance) são o mesmo.
+// Identifica o banco pela 1ª palavra; onde a casa tem mais de um cartão no mesmo banco, pelo produto.
+// Assim "Infinit" (planilha), "Bradesco Visa Infinite" (e-mail/Open Finance) são o mesmo.
+// Serve para comparar fontes diferentes (e-mail × Open Finance), que escrevem o nome de jeitos diferentes.
 const PRODUTOS = [
   [/\binfinit/, 'bradesco infinite'],
   [/\bnanquim\b/, 'bradesco nanquim'],
 ];
-export function cartaoDe(t) {
+export function bancoDe(t) {
   const n = normalizarTexto(typeof t === 'string' ? t : t?.conta_ou_cartao);
   for (const [re, id] of PRODUTOS) if (re.test(n)) return id;
   return n.split(' ')[0];
+}
+
+// Cartão para agrupar compras e faturas (Contas do mês, conferência, projeção): o banco/produto e,
+// no Open Finance, o titular quando o cartão é do outro do casal ("Nubank de Rebecca"), para que
+// dois cartões do mesmo banco não virem uma linha só.
+export function cartaoDe(t) {
+  const banco = bancoDe(t);
+  if (typeof t !== 'object' || !String(t?.origem_email_id || '').startsWith('pluggy:')) return banco;
+  const dono = normalizarTexto(t.conta_ou_cartao).match(/ de ([a-z]+)$/)?.[1];
+  return dono ? `${banco} ${dono}` : banco;
 }
 
 export function normalizarTexto(s) {

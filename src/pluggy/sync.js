@@ -5,6 +5,7 @@ import { contextoParser } from '../storage/index.js';
 import { createPluggy } from './client.js';
 import { bancoDoItem, mapFatura, mapTransacao, deslocamentoPrevisao, faturasIncompletas, nomeConta, nomesDosTitulares, semDevolucoes, semEstornos, titularDe, titularPrincipal } from './map.js';
 import { semMovimentosDuplicados } from './movimentos.js';
+import { reconciliarPluggy } from './reconciliar.js';
 import { semDuplicatasCruzadas } from '../dedupe.js';
 
 const LOTE_IA = 150;
@@ -27,6 +28,9 @@ export async function syncPluggy({
   const itens = [];
   let saldo = null;
 
+  const inicioLeitura = addDias(from, -45);
+  const idsVistos = new Set();
+  const contasLidas = new Set();
   const lidos = [];
   for (const { pluggy, itemIds } of conjuntos)
     for (const itemId of [...new Set(itemIds.map((i) => i.trim()).filter(Boolean))]) lidos.push({ pluggy, itemId, item: await pluggy.item(itemId), contas: await pluggy.contas(itemId) });
@@ -50,7 +54,9 @@ export async function syncPluggy({
       const faturas = conta.type === 'CREDIT' ? await pluggy.faturas(conta.id).catch(() => []) : [];
       const faturasPorId = new Map(faturas.map((f) => [f.id, f]));
       // Compras de cartão contam pela fatura: busca antes de `from` para ter as faturas completas.
-      const txs = await pluggy.transacoes(conta.id, { from: addDias(from, -45) });
+      const txs = await pluggy.transacoes(conta.id, { from: inicioLeitura });
+      for (const tx of txs) idsVistos.add(`pluggy:${tx.id}`);
+      contasLidas.add(nome);
       const antes = linhas.length;
       const deslocamento = deslocamentoPrevisao(txs, faturasPorId);
       const daConta = [];
@@ -82,9 +88,14 @@ export async function syncPluggy({
   });
   for (const r of filtro.removidos) log(`- fora: ${r.data} ${r.conta_ou_cartao} R$ ${r.valor} ${r.estabelecimento} (${r.motivo})`);
   const validas = filtro.linhas;
+  // O que já está gravado vindo da Pluggy é atualizado (nome do cartão, valor da fatura, pendente que
+  // voltou confirmado), não inserido de novo.
+  const rec = reconciliarPluggy(validas, gravadas, { idsVistos, inicio: inicioLeitura, contas: contasLidas });
+  if (rec.substituidas) log(`${rec.substituidas} compra(s) pendente(s) voltaram confirmadas com outro id: atualizadas, não duplicadas`);
+  if (rec.repetidosNoBanco) log(`! ${rec.repetidosNoBanco} lançamento(s) do Open Finance estão repetidos no banco: rode o SQL de limpeza`);
   const existentes = new Set(gravadas.map((t) => t.dedupe_key));
   const cruzado = semDuplicatasCruzadas(
-    validas.filter((t) => !existentes.has(t.dedupe_key)),
+    rec.novas.filter((t) => !existentes.has(t.dedupe_key)),
     gravadas,
   );
   const novas = cruzado.novas;
@@ -113,11 +124,13 @@ export async function syncPluggy({
     saldo,
     novas: novas.length,
     ignoradas: validas.length - novas.length,
+    atualizadas: rec.atualizacoes.reduce((n, u) => n + u.ids.length, 0),
     repetidas: cruzado.repetidas,
     fora: filtro.removidos,
     transacoes: novas,
   };
   if (dryRun) return resultado;
+  if (storage.updateTransacoes) for (const u of rec.atualizacoes) await storage.updateTransacoes(u.ids, u.patch);
   const { inserted } = await storage.saveTransacoes(novas);
   // A fatura do e-mail às vezes vem sem o "X/Y": completa com as parcelas do Open Finance para a projeção.
   for (const { nova, existente } of cruzado.repetidas)
